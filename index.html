@@ -699,8 +699,11 @@
     <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;margin-bottom:12px;cursor:pointer">
       <input type="checkbox" id="sf-tasks" onchange="renderShareFesta()"> Incloure les tasques de cada dia
     </label>
-    <div class="field"><label>Text</label>
-      <textarea id="sf-text" rows="10" style="width:100%;font-family:inherit;font-size:0.82rem;line-height:1.5;resize:vertical" readonly></textarea></div>
+    <div class="field"><label>Títol</label><input id="sf-title" type="text" oninput="setShareTitle()"></div>
+    <div class="field"><label style="display:flex;justify-content:space-between;align-items:center">Text <span style="text-transform:none;letter-spacing:0;font-weight:400">el pots editar ·
+      <a href="#" onclick="event.preventDefault();resetShareText()" style="color:var(--accent)">↺ Restablir</a></span></label>
+      <textarea id="sf-text" rows="12" style="width:100%;font-family:inherit;font-size:0.82rem;line-height:1.5;resize:vertical" oninput="shareEdited=true"></textarea>
+      <div style="font-size:0.72rem;color:var(--muted);margin-top:4px;line-height:1.5">*Text entre asteriscs* = títol d'un dia · línies amb "•" = actes (l'hora davant, el lloc entre parèntesis amb 📍).</div></div>
     <div style="display:flex;flex-direction:column;gap:8px">
       <button class="btn btn-primary" style="width:100%" onclick="shareFestaText()">💬 Compartir el text (WhatsApp…)</button>
       <div style="display:flex;gap:8px">
@@ -2367,7 +2370,7 @@ function bootApp(cfg) {
     const t = toISO(today);
     const next = Math.max(0, shareGroups.findIndex(g => g.days[g.days.length - 1] >= t));
     sel.innerHTML = shareGroups.map((g, i) => `<option value="${i}" ${i === next ? 'selected' : ''}>${g.name} ${g.year} (${g.days.length} ${g.days.length === 1 ? 'dia' : 'dies'})</option>`).join('');
-    renderShareFesta();
+    fillShare();
     document.getElementById('modalShareFesta').classList.add('open');
   };
   function shareData() {
@@ -2393,42 +2396,84 @@ function bootApp(cfg) {
     }
     return s.trim();
   }
-  window.renderShareFesta = function() { document.getElementById('sf-text').value = shareText(); };
+  let shareEdited = false;
+  function fillShare() {
+    const d = shareData();
+    document.getElementById('sf-title').value = d.title;
+    document.getElementById('sf-text').value = shareText();
+    shareEdited = false;
+  }
+  window.renderShareFesta = function() {
+    if (shareEdited && !confirm('Has editat el text. Vols tornar-lo a generar i perdre els canvis?')) return;
+    fillShare();
+  };
+  window.resetShareText = function() { shareEdited = false; renderShareFesta(); };
+  window.setShareTitle = function() {
+    const ta = document.getElementById('sf-text'), lines = ta.value.split('\n');
+    lines[0] = '🎉 *' + document.getElementById('sf-title').value.trim() + '*';
+    ta.value = lines.join('\n');
+  };
+  // What the person sees in the box is what goes out.
+  function currentText() { return document.getElementById('sf-text').value.trim(); }
+  // Turns the (possibly edited) text into title, subtitle and days, for the image and the PDF.
+  function parseShareText() {
+    const lines = currentText().split('\n');
+    const strip = s => s.replace(/^\s*🎉\s*/, '').replace(/^\*(.*)\*$/, '$1').trim();
+    const out = { title: strip(lines[0] || ''), subtitle: (lines[1] || '').trim(), blocks: [] };
+    let day = null;
+    const item = (s, kind) => {
+      let m = s.match(/^(\d{1,2}[:.]\d{2})\s+(.*)$/), time = '', rest = s;
+      if (m) { time = m[1].replace('.', ':'); rest = m[2]; }
+      let place = '';
+      const pm = rest.match(/^(.*?)\s*\(\s*📍\s*(.*?)\)\s*$/);
+      if (pm) { rest = pm[1]; place = pm[2]; }
+      return { kind, time, name: rest.trim(), place };
+    };
+    for (const raw of lines.slice(2)) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (/^\*.*\*$/.test(s)) { day = { label: s.slice(1, -1), items: [] }; out.blocks.push(day); continue; }
+      if (!day) { day = { label: '', items: [] }; out.blocks.push(day); }
+      if (/^[•\-·]\s*/.test(s)) day.items.push(item(s.replace(/^[•\-·]\s*/, ''), 'a'));
+      else if (/^☐\s*/.test(s)) day.items.push(item(s.replace(/^☐\s*/, ''), 't'));
+      else if (/^_.*_$/.test(s)) day.items.push({ kind: 'note', name: s.slice(1, -1) });
+      else day.items.push({ kind: 'note', name: s });
+    }
+    return out;
+  }
 
   window.shareFestaText = async function() {
-    const text = shareText();
+    const text = currentText();
     if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
   };
   window.copyFestaText = async function() {
-    try { await navigator.clipboard.writeText(shareText()); showToast('📋 Text copiat'); }
+    try { await navigator.clipboard.writeText(currentText()); showToast('📋 Text copiat'); }
     catch (e) { const ta = document.getElementById('sf-text'); ta.select(); document.execCommand('copy'); showToast('📋 Text copiat'); }
   };
 
   function cssColor(c) { return c && c.startsWith('var(') ? getComputedStyle(document.documentElement).getPropertyValue(c.slice(4, -1)).trim() : c; }
-  function fileName(ext) { return `${shareData().title.replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').toLowerCase()}.${ext}`; }
+  function fileName(ext) { return `${(parseShareText().title || shareData().title).replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').toLowerCase()}.${ext}`; }
 
   // Image: drawn on a canvas, 1080 px wide, then shared as a file (or downloaded)
   window.shareFestaImage = async function() {
-    const d = shareData(), W = 1080, pad = 64, color = cssColor(d.color) || '#7b2cbf';
+    const t = parseShareText(), W = 1080, pad = 64, color = cssColor(shareData().color) || '#7b2cbf';
     try { await document.fonts.load('700 40px "Josefin Sans"'); await document.fonts.load('400 30px Assistant'); } catch (e) {}
     const c = document.createElement('canvas'), ctx = c.getContext('2d');
     const wrap = (text, font, maxW) => {
-      ctx.font = font; const words = text.split(' '), lines = []; let cur = '';
-      for (const w of words) { const t = cur ? cur + ' ' + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; }
-      if (cur) lines.push(cur); return lines;
+      ctx.font = font; const words = String(text).split(' '), lines = []; let cur = '';
+      for (const w of words) { const x = cur ? cur + ' ' + w : w; if (ctx.measureText(x).width > maxW && cur) { lines.push(cur); cur = w; } else cur = x; }
+      if (cur) lines.push(cur); return lines.length ? lines : [''];
     };
-    // Lay out once to know the height, then draw
-    const ops = []; let y = 0;
-    const H_HEAD = 220; y = H_HEAD + 40;
-    for (const day of d.days) {
-      ops.push({ k: 'day', text: day.label, y }); y += 64;
-      const items = [...day.actes.map(x => ({ ...x, kind: 'a' })), ...day.tasks.map(x => ({ ...x, kind: 't' }))];
-      if (!items.length) { ops.push({ k: 'empty', y }); y += 44; }
-      for (const it of items) {
-        const lines = wrap(it.name, '600 32px Assistant', W - pad * 2 - 150);
-        ops.push({ k: 'item', it, lines, y });
-        y += lines.length * 40 + (it.place ? 36 : 0) + 18;
+    const titleLines = wrap('🎉 ' + t.title, '700 56px "Josefin Sans", sans-serif', W - pad * 2);
+    const H_HEAD = 90 + titleLines.length * 66 + (t.subtitle ? 50 : 0);
+    const ops = []; let y = H_HEAD + 40;
+    for (const b of t.blocks) {
+      if (b.label) { const ll = wrap(b.label, '700 38px "Josefin Sans", sans-serif', W - pad * 2 - 24); ops.push({ k: 'day', lines: ll, y }); y += ll.length * 46 + 18; }
+      for (const it of b.items) {
+        if (it.kind === 'note') { const ll = wrap(it.name, 'italic 400 28px Assistant, sans-serif', W - pad * 2 - 24); ops.push({ k: 'note', lines: ll, y }); y += ll.length * 36 + 12; continue; }
+        const ll = wrap(it.name, '600 32px Assistant, sans-serif', W - pad * 2 - 174);
+        ops.push({ k: 'item', it, lines: ll, y }); y += ll.length * 40 + (it.place ? 36 : 0) + 18;
       }
       y += 26;
     }
@@ -2436,15 +2481,16 @@ function bootApp(cfg) {
     c.width = W; c.height = H;
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = color; ctx.fillRect(0, 0, W, H_HEAD);
-    ctx.fillStyle = '#ffffff'; ctx.font = '700 56px "Josefin Sans", sans-serif'; ctx.fillText('🎉 ' + d.title, pad, 120);
-    ctx.font = '400 30px Assistant, sans-serif'; ctx.fillText(APP_NAME, pad, 172);
+    ctx.fillStyle = '#ffffff'; ctx.font = '700 56px "Josefin Sans", sans-serif';
+    titleLines.forEach((l, i) => ctx.fillText(l, pad, 110 + i * 66));
+    if (t.subtitle) { ctx.font = '400 30px Assistant, sans-serif'; ctx.fillText(t.subtitle, pad, 110 + titleLines.length * 66 - 8); }
     for (const o of ops) {
-      if (o.k === 'day') { ctx.fillStyle = color; ctx.fillRect(pad, o.y, 8, 40); ctx.fillStyle = '#1a1b18'; ctx.font = '700 38px "Josefin Sans", sans-serif'; ctx.fillText(o.text, pad + 24, o.y + 34); }
-      else if (o.k === 'empty') { ctx.fillStyle = '#6b6c68'; ctx.font = 'italic 400 28px Assistant, sans-serif'; ctx.fillText('Sense actes', pad + 24, o.y + 28); }
+      if (o.k === 'day') { ctx.fillStyle = color; ctx.fillRect(pad, o.y, 8, 40); ctx.fillStyle = '#1a1b18'; ctx.font = '700 38px "Josefin Sans", sans-serif'; o.lines.forEach((l, i) => ctx.fillText(l, pad + 24, o.y + 34 + i * 46)); }
+      else if (o.k === 'note') { ctx.fillStyle = '#6b6c68'; ctx.font = 'italic 400 28px Assistant, sans-serif'; o.lines.forEach((l, i) => ctx.fillText(l, pad + 24, o.y + 28 + i * 36)); }
       else {
         const it = o.it;
         ctx.fillStyle = it.kind === 't' ? '#6b6c68' : color; ctx.font = '700 32px Assistant, sans-serif';
-        ctx.fillText(it.time || (it.kind === 't' ? '☐' : '—'), pad + 24, o.y + 32);
+        ctx.fillText(it.time || (it.kind === 't' ? '☐' : '•'), pad + 24, o.y + 32);
         ctx.fillStyle = '#1a1b18'; ctx.font = '600 32px Assistant, sans-serif';
         o.lines.forEach((l, i) => ctx.fillText(l, pad + 174, o.y + 32 + i * 40));
         if (it.place) { ctx.fillStyle = '#6b6c68'; ctx.font = '400 28px Assistant, sans-serif'; ctx.fillText('📍 ' + it.place, pad + 174, o.y + 32 + o.lines.length * 40); }
@@ -2453,19 +2499,21 @@ function bootApp(cfg) {
     ctx.fillStyle = '#9a9b97'; ctx.font = '400 24px Assistant, sans-serif'; ctx.fillText(`Actualitzat el ${fmtDate(toISO(new Date()))}`, pad, H - 32);
     const blob = await new Promise(r => c.toBlob(r, 'image/png'));
     const file = new File([blob], fileName('png'), { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: d.title }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: t.title }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     saveBlobLocally(blob, file.name);
     showToast('🖼 Imatge descarregada');
   };
 
   // PDF: a clean printable page; the print dialog offers "Save as PDF"
   window.printFestaPdf = function() {
-    const d = shareData(), color = cssColor(d.color) || '#7b2cbf';
+    const t = parseShareText(), color = cssColor(shareData().color) || '#7b2cbf';
+    const d = { title: t.title };
     const esc = s => String(s || '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-    const rows = d.days.map(day => `
-      <h2>${esc(day.label)}</h2>
-      ${[...day.actes.map(x => ({ ...x, k: '' })), ...day.tasks.map(x => ({ ...x, k: 't' }))].map(x => `
-        <div class="it ${x.k}"><span class="tm">${esc(x.time || (x.k ? '☐' : '—'))}</span><span><b>${esc(x.name)}</b>${x.place ? `<br><small>📍 ${esc(x.place)}</small>` : ''}</span></div>`).join('') || '<div class="it"><i>Sense actes</i></div>'}`).join('');
+    const rows = t.blocks.map(b => `
+      ${b.label ? `<h2>${esc(b.label)}</h2>` : ''}
+      ${b.items.map(x => x.kind === 'note'
+        ? `<div class="it"><i>${esc(x.name)}</i></div>`
+        : `<div class="it ${x.kind === 't' ? 't' : ''}"><span class="tm">${esc(x.time || (x.kind === 't' ? '☐' : '•'))}</span><span><b>${esc(x.name)}</b>${x.place ? `<br><small>📍 ${esc(x.place)}</small>` : ''}</span></div>`).join('')}`).join('');
     const w = window.open('', '_blank');
     if (!w) { showToast('⚠️ Permet les finestres emergents per fer el PDF'); return; }
     w.document.write(`<!DOCTYPE html><html lang="ca"><head><meta charset="utf-8"><title>${esc(d.title)}</title>
@@ -2475,7 +2523,7 @@ function bootApp(cfg) {
       h2{font-family:'Josefin Sans',sans-serif;font-size:19px;border-left:5px solid ${color};padding-left:10px;margin:22px 0 8px}
       .it{display:flex;gap:18px;padding:6px 0 6px 15px;font-size:15px}.tm{font-weight:700;color:${color};min-width:52px}.it.t .tm{color:#6b6c68}
       small{color:#6b6c68}footer{color:#9a9b97;font-size:12px;padding:0 36px 24px}@page{margin:12mm}</style></head>
-      <body><header><h1>🎉 ${esc(d.title)}</h1>${esc(APP_NAME)}</header><main>${rows}</main>
+      <body><header><h1>🎉 ${esc(d.title)}</h1>${esc(t.subtitle)}</header><main>${rows}</main>
       <footer>Actualitzat el ${fmtDate(toISO(new Date()))}</footer>
       <script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>`);
     w.document.close();
