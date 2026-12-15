@@ -5,8 +5,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#ffffff">
-  <title>Comissió de Festes de Verges</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%8E%89%3C/text%3E%3C/svg%3E">
+  <title>Comissió de Festes Verges</title>
+  <link rel="icon" id="favicon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%8E%89%3C/text%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" id="touchicon" href="">
+  <script>
+    // Favicon = the app's logo. The last logo is kept on this device so it shows before signing in too.
+    try { const l = localStorage.getItem('festesLogoIcon'); if (l) { document.getElementById('favicon').href = l; document.getElementById('touchicon').href = l; } } catch (e) {}
+  </script>
   <meta name="apple-mobile-web-app-title" content="Festes Verges">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1623,6 +1628,20 @@ function bootApp(cfg) {
   const APP_NAME = 'Comissió de Festes de Verges';
   const LOGO_URL = null;   // no image logo: the emoji below, or one uploaded in the settings
 
+  // The favicon follows the logo: the uploaded image, or the emoji drawn on a square
+  function setFavicon(src, emoji) {
+    let href = src;
+    if (!href) {
+      const c = document.createElement('canvas'); c.width = c.height = 180;
+      const x = c.getContext('2d'); x.font = '150px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+      x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(emoji || '🎉', 90, 100);
+      href = c.toDataURL('image/png');
+    }
+    document.getElementById('favicon').href = href;
+    document.getElementById('touchicon').href = href;
+    try { localStorage.setItem('festesLogoIcon', href.length < 300000 ? href : ''); } catch (e) {}
+  }
+
   function applySettingsToUI(d) {
     // Name/logo saved before the rebrand (no styleV) are ignored
     const brandOk = (d.styleV || 0) >= 2;
@@ -1630,7 +1649,8 @@ function bootApp(cfg) {
     const logoSrc = brandOk && d.logo ? d.logo : null;
     if (!d.logoEmoji || !brandOk) d = { ...d, logoEmoji: '🎉' };
     const logoStr = logoSrc ? `<img class="brand-logo" src="${logoSrc}" alt="" style="width:30px;height:30px">` : d.logoEmoji;
-    document.title = name;
+    document.title = 'Comissió de Festes Verges';
+    setFavicon(logoSrc, d.logoEmoji);
     const t = document.querySelector('.header-title');
     if (t) t.innerHTML = `${logoStr}<span>${name === APP_NAME ? 'Festes de Verges' : name}</span>`;
     const lt = document.querySelector('.login-title');
