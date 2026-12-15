@@ -2279,11 +2279,11 @@ function bootApp(cfg) {
     const color = document.getElementById('fm-color').value || FESTA_DEFAULT_COLOR[f];
     const days = { ...festaDayMap };
     const cur = days[iso];
-    if (cur && cur.name === name) delete days[iso];       // same festa: unmark
+    if (cur && (cur.name === name || (festa && cur.festa === festa))) delete days[iso];   // same festa: unmark
     else days[iso] = { festa, name, color };              // new or another festa: mark
     festaDayMap = days; _festaRangeCache.clear(); renderCalendar();
     try {
-      await setDoc(doc(db, 'appConfig', 'festes'), { days, updatedAt: serverTimestamp(), updatedBy: currentUser.displayName }, { merge: true });
+      await setDoc(doc(db, 'appConfig', 'festes'), { days, ranges: [], updatedAt: serverTimestamp(), updatedBy: currentUser.displayName });
     } catch (err) { console.error(err); showToast('❌ No s\'ha pogut desar'); }
   };
 
