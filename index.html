@@ -247,6 +247,9 @@
     .cal-day.festa-range:not(.selected) { background: var(--festa-bg, rgba(123,44,191,0.08)); }
     .cal-day.festa-range.selected { box-shadow: inset 0 0 0 3px var(--festa-c, var(--accent)), inset 0 0 0 5px #fff; }
     .festa-banner { display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:4px; margin-bottom:12px; font-weight:600; font-size:0.85rem; color:#fff; }
+    .cal-day.selected .cal-day-label[style*="border-left"] { color:#fff !important; background:rgba(255,255,255,0.22) !important; }
+    .festa-mark-bar { background:var(--surface); border:2px dashed var(--fm-c, var(--accent)); border-radius:4px; padding:12px; margin-bottom:10px; }
+    .cal-grid.marking .cal-day { cursor: crosshair; }
     .festa-row { display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--surface); border-radius:4px; border:1px solid rgba(26,27,24,0.08); }
     .cal-day .cal-day-labels { display:flex; flex-direction:column; gap:1px; width:100%; padding:0 2px; overflow:hidden; margin-top:2px; }
     .cal-day .cal-day-label { font-size:0.52rem; line-height:1.3; border-radius:3px; padding:1px 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left; font-weight:600; }
@@ -461,9 +464,23 @@
       <div class="cal-month" id="calMonth"></div>
       <button class="cal-btn" onclick="changeMonth(1)">›</button>
     </div>
+    <div class="festa-mark-bar" id="festaMarkBar" style="display:none">
+      <div style="font-weight:600;font-size:0.85rem;margin-bottom:8px">🎉 Toca els dies del calendari per marcar-los o desmarcar-los</div>
+      <div class="row" style="margin-bottom:8px">
+        <div class="field" style="margin:0"><label>Festa</label>
+          <select id="fm-festa" onchange="setMarkFesta()">
+            <option value="estiu">☀️ Festa Major d'estiu</option>
+            <option value="hivern">❄️ Festa d'hivern</option>
+            <option value="altra">Una altra</option>
+          </select></div>
+        <div class="field" id="fm-name-field" style="margin:0;display:none"><label>Nom</label><input id="fm-name" type="text" placeholder="Ex: Fira"></div>
+      </div>
+      <div class="field" style="margin:0 0 10px"><label>Color</label><input type="hidden" id="fm-color" value=""><div class="color-swatches" id="fm-swatches"></div></div>
+      <button class="btn btn-primary" style="width:100%" onclick="toggleFestaMarking(false)">Fet</button>
+    </div>
     <div class="cal-grid" id="calGrid"></div>
     <div style="display:flex;justify-content:flex-end;margin:6px 0 4px">
-      <button class="filter-chip" id="btnFestaDays" onclick="openFestaDays()" style="display:none">🎉 Dies de festa</button>
+      <button class="filter-chip" id="btnFestaDays" onclick="toggleFestaMarking()" style="display:none">🎉 Marcar dies de festa</button>
     </div>
     <div class="section-header" style="margin-top:8px">
       <div class="cal-month" id="calEventsTitle" style="font-size:1.1rem">Actes del dia</div>
@@ -669,30 +686,6 @@
 
 <!-- MODAL TASCA -->
 
-<div class="overlay" id="modalFestaDays" onclick="closeOnOverlay(event,&#39;modalFestaDays&#39;)">
-  <div class="modal">
-    <div class="modal-handle"></div>
-    <div class="modal-title">🎉 Dies de festa</div>
-    <p style="font-size:0.82rem;color:var(--muted);line-height:1.6;margin-bottom:14px">Marca els dies que ocupa cada festa. Al calendari queden destacats amb un requadre del seu color. Quan migres una festa a l'any següent, els seus dies també es copien.</p>
-    <div id="festaRangeList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px"></div>
-    <div class="field"><label>Festa</label>
-      <select id="fr-festa" onchange="suggestFestaRange()">
-        <option value="estiu">☀️ Festa Major d'estiu</option>
-        <option value="hivern">❄️ Festa d'hivern</option>
-        <option value="altra">Una altra (posa-hi el nom)</option>
-      </select></div>
-    <div class="field" id="fr-name-field" style="display:none"><label>Nom</label><input id="fr-name" type="text" placeholder="Ex: Fira de Sant Isidre"></div>
-    <div class="row">
-      <div class="field"><label>Del dia</label><input id="fr-from" type="date"></div>
-      <div class="field"><label>Al dia</label><input id="fr-to" type="date"></div>
-    </div>
-    <div class="field"><label>Color</label><input type="hidden" id="fr-color" value=""><div class="color-swatches" id="fr-swatches"></div></div>
-    <div class="modal-actions">
-      <button class="btn btn-ghost" onclick="closeModal(&#39;modalFestaDays&#39;)">Tancar</button>
-      <button class="btn btn-primary" onclick="addFestaRange()">Afegir dies</button>
-    </div>
-  </div>
-</div>
 <div class="overlay" id="modalTask" onclick="closeOnOverlay(event,&#39;modalTask&#39;)">
   <div class="modal">
     <div class="modal-handle"></div>
@@ -1052,13 +1045,19 @@ function bootApp(cfg) {
   };
 
   // ── REALTIME SUBSCRIPTIONS ─────────────────────────
-  setTimeout(() => { setSwatch('t',''); setSwatch('e',''); setSwatch('fr', FESTA_DEFAULT_COLOR.estiu); }, 0);
+  setTimeout(() => { setSwatch('t',''); setSwatch('e',''); setSwatch('fm', FESTA_DEFAULT_COLOR.estiu); }, 0);
   function subscribeData() {
     onSnapshot(doc(db,'appConfig','festes'), snap => {
       festaRanges = (snap.exists() && snap.data().ranges) || [];
+      festaDayMap = (snap.exists() && snap.data().days) || {};
+      // Ranges from the first version become single days, so each can be unmarked
+      if (festaRanges.length && canEdit()) {
+        const days = { ...festaDayMap };
+        for (const r of festaRanges) for (let d = r.from; d <= r.to; d = shiftISO(d, 1)) if (!days[d]) days[d] = { festa: r.festa || '', name: r.name, color: r.color };
+        setDoc(doc(db,'appConfig','festes'), { days, ranges: [] }, { merge: true }).catch(console.error);
+      }
       _festaRangeCache.clear();
       renderCalendar();
-      if (document.getElementById('modalFestaDays').classList.contains('open')) renderFestaRanges();
     }, () => {});
     const fb = document.getElementById('btnFestaDays'); if (fb) fb.style.display = canEdit() ? '' : 'none';
     unsubTasks = onSnapshot(collection(db,'tasks'), snap => {
@@ -1312,7 +1311,7 @@ function bootApp(cfg) {
     renderDayEvents();
   }
 
-  window.selectDate = function(iso) { selectedDate=iso; renderCalendar(); };
+  window.selectDate = function(iso) { if (festaMarking) { toggleFestaDay(iso); return; } selectedDate=iso; renderCalendar(); };
   window.changeMonth = function(delta) {
     calMonthIdx += delta;
     if (calMonthIdx<0)  { calMonthIdx=11; calYear--; }
@@ -2221,9 +2220,10 @@ function bootApp(cfg) {
   function colorStyle(c) { return `background:${hexA(c,0.2)};color:${c};border-left:2px solid ${c};`; }
   window.setSwatch = function(prefix, value) {
     document.getElementById(prefix + '-color').value = value;
+    if (prefix === 'fm') { const bar = document.getElementById('festaMarkBar'); if (bar) bar.style.setProperty('--fm-c', value || 'var(--accent)'); }
     const box = document.getElementById(prefix + '-swatches');
     if (!box) return;
-    const auto = prefix === 'fr' ? '' : `<div class="color-swatch auto ${!value?'on':''}" onclick="setSwatch('${prefix}','')">Automàtic</div>`;
+    const auto = prefix === 'fm' ? '' : `<div class="color-swatch auto ${!value?'on':''}" onclick="setSwatch('${prefix}','')">Automàtic</div>`;
     box.innerHTML = auto + ITEM_COLORS.map(c =>
       `<div class="color-swatch ${value===c?'on':''}" style="background:${c}" onclick="setSwatch('${prefix}','${c}')" title="${c}">${value===c?'✓':''}</div>`).join('');
   };
@@ -2235,12 +2235,14 @@ function bootApp(cfg) {
   // The range a day falls in; with none configured, the fixed days (3rd Sat+Sun of September, 5–6 January).
   function festaRangeOf(iso) {
     if (_festaRangeCache.has(iso)) return _festaRangeCache.get(iso);
-    let r = festaRanges.find(x => x.from <= iso && iso <= x.to) || null;
+    let r = festaDayMap[iso] || festaRanges.find(x => x.from <= iso && iso <= x.to) || null;
     if (!r) {
       const name = festaDayOf(iso);
       if (name) {
         const f = name === FESTA_NAME.estiu ? 'estiu' : 'hivern';
-        const configured = festaRanges.some(x => x.festa === f && festaYearOf(f, x.from) === festaYearOf(f, iso));
+        const fy = festaYearOf(f, iso);
+        const configured = festaRanges.some(x => x.festa === f && festaYearOf(f, x.from) === fy)
+          || Object.entries(festaDayMap).some(([d, x]) => x.festa === f && festaYearOf(f, d) === fy);
         if (!configured) r = { name, color: FESTA_DEFAULT_COLOR[f], festa: f, auto: true };
       }
     }
@@ -2248,73 +2250,51 @@ function bootApp(cfg) {
     return r;
   }
 
-  window.openFestaDays = function() {
-    if (!canEdit()) return;
-    document.getElementById('fr-festa').value = 'estiu';
-    suggestFestaRange();
-    renderFestaRanges();
-    document.getElementById('modalFestaDays').classList.add('open');
-  };
-
-  window.suggestFestaRange = function() {
-    const f = document.getElementById('fr-festa').value;
-    document.getElementById('fr-name-field').style.display = f === 'altra' ? '' : 'none';
-    setSwatch('fr', FESTA_DEFAULT_COLOR[f]);
-    if (f === 'altra') return;
-    const y = detectFestaYear(f);
-    const [a, b] = festaDays(f, y);
-    document.getElementById('fr-from').value = toISO(a);
-    document.getElementById('fr-to').value = toISO(b);
-  };
-
-  function fmtRange(r) { return r.from === r.to ? fmtDate(r.from) : `${fmtDate(r.from)} – ${fmtDate(r.to)}`; }
-
-  function renderFestaRanges() {
-    const box = document.getElementById('festaRangeList');
-    const list = [...festaRanges].sort((a, b) => a.from.localeCompare(b.from));
-    box.innerHTML = list.length ? list.map(r => `
-      <div class="festa-row">
-        <div style="width:14px;height:14px;border-radius:3px;background:${r.color};flex-shrink:0"></div>
-        <div style="flex:1;min-width:0">
-          <div style="font-weight:600;font-size:0.88rem">${r.name}</div>
-          <div style="font-size:0.75rem;color:var(--muted)">${fmtRange(r)}</div>
-        </div>
-        <button class="task-del" onclick="removeFestaRange('${r.id}')" title="Treure aquests dies">🗑</button>
-      </div>`).join('')
-      : `<div style="font-size:0.8rem;color:var(--muted)">Encara no hi ha cap dia marcat. Mentrestant, el calendari destaca els dies fixos: el 3r cap de setmana de setembre i el 5 i 6 de gener.</div>`;
+  let festaDayMap = {};          // { 'YYYY-MM-DD': { festa, name, color } }
+  let festaMarking = false;
+  function markFestaName() {
+    const f = document.getElementById('fm-festa').value;
+    return f === 'altra' ? (document.getElementById('fm-name').value.trim() || 'Festa') : FESTA_NAME[f];
   }
-
-  async function saveFestaRanges(ranges) {
-    await setDoc(doc(db, 'appConfig', 'festes'), { ranges, updatedAt: serverTimestamp(), updatedBy: currentUser.displayName }, { merge: true });
-  }
-
-  window.addFestaRange = async function() {
+  window.setMarkFesta = function() {
+    const f = document.getElementById('fm-festa').value;
+    document.getElementById('fm-name-field').style.display = f === 'altra' ? '' : 'none';
+    setSwatch('fm', FESTA_DEFAULT_COLOR[f]);
+  };
+  window.toggleFestaMarking = function(on) {
     if (!canEdit()) return;
-    const f = document.getElementById('fr-festa').value;
-    let from = document.getElementById('fr-from').value, to = document.getElementById('fr-to').value;
-    if (!from) { showToast('⚠️ Tria el primer dia'); return; }
-    if (!to) to = from;
-    if (to < from) [from, to] = [to, from];
-    const name = f === 'altra' ? (document.getElementById('fr-name').value.trim() || 'Festa') : `${FESTA_NAME[f]} ${festaYearOf(f, from)}`;
-    const color = document.getElementById('fr-color').value || FESTA_DEFAULT_COLOR[f];
-    const r = { id: 'r' + Date.now().toString(36), festa: f === 'altra' ? '' : f, name, from, to, color };
+    festaMarking = on === undefined ? !festaMarking : on;
+    document.getElementById('festaMarkBar').style.display = festaMarking ? '' : 'none';
+    document.getElementById('calGrid').classList.toggle('marking', festaMarking);
+    document.getElementById('btnFestaDays').textContent = festaMarking ? '✓ Fet' : '🎉 Marcar dies de festa';
+    if (festaMarking && !document.getElementById('fm-color').value) setMarkFesta();
+    document.getElementById('festaMarkBar').style.setProperty('--fm-c', document.getElementById('fm-color').value || 'var(--accent)');
+    if (!festaMarking) showToast('🎉 Dies de festa desats');
+  };
+  window.toggleFestaDay = async function(iso) {
+    if (!canEdit()) return;
+    const f = document.getElementById('fm-festa').value;
+    const festa = f === 'altra' ? '' : f;
+    const name = markFestaName();
+    const color = document.getElementById('fm-color').value || FESTA_DEFAULT_COLOR[f];
+    const days = { ...festaDayMap };
+    const cur = days[iso];
+    if (cur && cur.name === name) delete days[iso];       // same festa: unmark
+    else days[iso] = { festa, name, color };              // new or another festa: mark
+    festaDayMap = days; _festaRangeCache.clear(); renderCalendar();
     try {
-      await saveFestaRanges([...festaRanges, r]);
-      showToast(`🎉 ${name}: ${fmtRange(r)}`);
+      await setDoc(doc(db, 'appConfig', 'festes'), { days, updatedAt: serverTimestamp(), updatedBy: currentUser.displayName }, { merge: true });
     } catch (err) { console.error(err); showToast('❌ No s\'ha pogut desar'); }
-  };
-
-  window.removeFestaRange = function(id) {
-    if (!canEdit()) return;
-    const r = festaRanges.find(x => x.id === id);
-    if (!r) return;
-    showConfirmDelete(`Treure els dies de <strong>${r.name}</strong> (${fmtRange(r)}) del calendari? Les tasques i els actes no es toquen.`,
-      async () => { await saveFestaRanges(festaRanges.filter(x => x.id !== id)); showToast('Dies tret del calendari'); },
-      { title: '🎉 Dies de festa', btn: 'Treure' });
   };
 
   // On migration, the days of that festa move to the new year too (same weekdays for summer).
   async function migrateFestaRanges(f, baseYear, delta, target) {
+    const moved = {};
+    for (const [d, x] of Object.entries(festaDayMap)) if (x.festa === f && festaYearOf(f, d) === baseYear) moved[shiftISO(d, delta)] = { ...x };
+    if (Object.keys(moved).length) {
+      const days = { ...festaDayMap, ...moved };
+      await setDoc(doc(db, 'appConfig', 'festes'), { days, updatedAt: serverTimestamp() }, { merge: true });
+    }
     const src = festaRanges.filter(r => r.festa === f && festaYearOf(f, r.from) === baseYear);
     if (!src.length) return 0;
     const add = src.map(r => ({ ...r, id: 'r' + Math.random().toString(36).slice(2, 9),
