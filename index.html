@@ -479,7 +479,8 @@
       <button class="btn btn-primary" style="width:100%" onclick="toggleFestaMarking(false)">Fet</button>
     </div>
     <div class="cal-grid" id="calGrid"></div>
-    <div style="display:flex;justify-content:flex-end;margin:6px 0 4px">
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:6px 0 4px">
+      <button class="filter-chip" onclick="openShareFesta()">📤 Compartir dies de festa</button>
       <button class="filter-chip" id="btnFestaDays" onclick="toggleFestaMarking()" style="display:none">🎉 Marcar dies de festa</button>
     </div>
     <div class="section-header" style="margin-top:8px">
@@ -686,6 +687,31 @@
 
 <!-- MODAL TASCA -->
 
+
+<div class="overlay" id="modalShareFesta" onclick="closeOnOverlay(event,&#39;modalShareFesta&#39;)">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-title">📤 Compartir dies de festa</div>
+    <div class="field"><label>Festa</label><select id="sf-group" onchange="renderShareFesta()"></select></div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;margin-bottom:12px;cursor:pointer">
+      <input type="checkbox" id="sf-actes" checked onchange="renderShareFesta()"> Incloure els actes de cada dia
+    </label>
+    <label style="display:flex;align-items:center;gap:8px;font-size:0.85rem;margin-bottom:12px;cursor:pointer">
+      <input type="checkbox" id="sf-tasks" onchange="renderShareFesta()"> Incloure les tasques de cada dia
+    </label>
+    <div class="field"><label>Text</label>
+      <textarea id="sf-text" rows="10" style="width:100%;font-family:inherit;font-size:0.82rem;line-height:1.5;resize:vertical" readonly></textarea></div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn btn-primary" style="width:100%" onclick="shareFestaText()">💬 Compartir el text (WhatsApp…)</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn" style="flex:1;background:var(--surface2);color:var(--text)" onclick="copyFestaText()">📋 Copiar</button>
+        <button class="btn" style="flex:1;background:var(--surface2);color:var(--text)" onclick="shareFestaImage()">🖼 Imatge</button>
+        <button class="btn" style="flex:1;background:var(--surface2);color:var(--text)" onclick="printFestaPdf()">📄 PDF</button>
+      </div>
+      <button class="btn btn-ghost" style="width:100%" onclick="closeModal(&#39;modalShareFesta&#39;)">Tancar</button>
+    </div>
+  </div>
+</div>
 <div class="overlay" id="modalTask" onclick="closeOnOverlay(event,&#39;modalTask&#39;)">
   <div class="modal">
     <div class="modal-handle"></div>
@@ -2303,6 +2329,157 @@ function bootApp(cfg) {
     if (add.length) await saveFestaRanges([...festaRanges, ...add]);
     return add.length;
   }
+
+
+  // ── SHARE FESTA DAYS ───────────────────────────────
+  const DOW_LONG = ['diumenge','dilluns','dimarts','dimecres','dijous','divendres','dissabte'];
+  const MONTH_LONG = ['gener','febrer','març','abril','maig','juny','juliol','agost','setembre','octubre','novembre','desembre'];
+  function longDate(iso) {
+    const d = isoToDate(iso), m = MONTH_LONG[d.getMonth()];
+    const s = `${DOW_LONG[d.getDay()]} ${d.getDate()} ${/^[aeiou]/.test(m) ? "d'" : 'de '}${m}`;
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  // Groups of marked days: one per festa and year (the fixed days if none are marked)
+  function festaGroups() {
+    const map = new Map();
+    const add = (iso, x) => {
+      const y = x.festa ? festaYearOf(x.festa, iso) : +iso.slice(0, 4);
+      const key = `${x.name}|${y}`;
+      if (!map.has(key)) map.set(key, { key, name: x.name, year: y, color: x.color, days: [] });
+      map.get(key).days.push(iso);
+    };
+    for (const [iso, x] of Object.entries(festaDayMap)) add(iso, x);
+    if (!map.size) {   // nothing marked yet: the fixed days of the coming festes
+      const y = today.getFullYear();
+      for (const f of ['hivern', 'estiu']) for (const yy of [y, y + 1]) for (const d of festaDays(f, yy)) {
+        const iso = toISO(d); if (iso >= toISO(today)) add(iso, { festa: f, name: FESTA_NAME[f], color: FESTA_DEFAULT_COLOR[f] });
+      }
+    }
+    const groups = [...map.values()];
+    groups.forEach(g => g.days.sort());
+    return groups.sort((a, b) => a.days[0].localeCompare(b.days[0]));
+  }
+  let shareGroups = [];
+  window.openShareFesta = function() {
+    shareGroups = festaGroups();
+    const sel = document.getElementById('sf-group');
+    if (!shareGroups.length) { showToast('ℹ️ Encara no hi ha cap dia de festa marcat'); return; }
+    const t = toISO(today);
+    const next = Math.max(0, shareGroups.findIndex(g => g.days[g.days.length - 1] >= t));
+    sel.innerHTML = shareGroups.map((g, i) => `<option value="${i}" ${i === next ? 'selected' : ''}>${g.name} ${g.year} (${g.days.length} ${g.days.length === 1 ? 'dia' : 'dies'})</option>`).join('');
+    renderShareFesta();
+    document.getElementById('modalShareFesta').classList.add('open');
+  };
+  function shareData() {
+    const g = shareGroups[+document.getElementById('sf-group').value];
+    const withActes = document.getElementById('sf-actes').checked, withTasks = document.getElementById('sf-tasks').checked;
+    const byTime = (a, b) => (a.time || '99:99').localeCompare(b.time || '99:99');
+    const days = g.days.map(iso => ({
+      iso, label: longDate(iso),
+      actes: withActes ? events.filter(e => e.date === iso).sort(byTime) : [],
+      tasks: withTasks ? tasks.filter(t => t.date === iso).sort(byTime) : []
+    }));
+    return { title: `${g.name} ${g.year}`, color: g.color || 'var(--accent)', days };
+  }
+  function shareText() {
+    const d = shareData();
+    const line = x => `• ${x.time ? x.time + ' ' : ''}${x.name}${x.place ? ' (📍 ' + x.place + ')' : ''}`;
+    let s = `🎉 *${d.title}*\n${APP_NAME}\n`;
+    for (const day of d.days) {
+      s += `\n*${day.label}*\n`;
+      s += day.actes.map(line).join('\n') + (day.actes.length ? '\n' : '');
+      if (!day.actes.length && !day.tasks.length && (document.getElementById('sf-actes').checked || document.getElementById('sf-tasks').checked)) s += '_Sense actes_\n';
+      if (day.tasks.length) s += day.tasks.map(t => '☐ ' + line(t).slice(2)).join('\n') + '\n';
+    }
+    return s.trim();
+  }
+  window.renderShareFesta = function() { document.getElementById('sf-text').value = shareText(); };
+
+  window.shareFestaText = async function() {
+    const text = shareText();
+    if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  };
+  window.copyFestaText = async function() {
+    try { await navigator.clipboard.writeText(shareText()); showToast('📋 Text copiat'); }
+    catch (e) { const ta = document.getElementById('sf-text'); ta.select(); document.execCommand('copy'); showToast('📋 Text copiat'); }
+  };
+
+  function cssColor(c) { return c && c.startsWith('var(') ? getComputedStyle(document.documentElement).getPropertyValue(c.slice(4, -1)).trim() : c; }
+  function fileName(ext) { return `${shareData().title.replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').toLowerCase()}.${ext}`; }
+
+  // Image: drawn on a canvas, 1080 px wide, then shared as a file (or downloaded)
+  window.shareFestaImage = async function() {
+    const d = shareData(), W = 1080, pad = 64, color = cssColor(d.color) || '#7b2cbf';
+    try { await document.fonts.load('700 40px "Josefin Sans"'); await document.fonts.load('400 30px Assistant'); } catch (e) {}
+    const c = document.createElement('canvas'), ctx = c.getContext('2d');
+    const wrap = (text, font, maxW) => {
+      ctx.font = font; const words = text.split(' '), lines = []; let cur = '';
+      for (const w of words) { const t = cur ? cur + ' ' + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; }
+      if (cur) lines.push(cur); return lines;
+    };
+    // Lay out once to know the height, then draw
+    const ops = []; let y = 0;
+    const H_HEAD = 220; y = H_HEAD + 40;
+    for (const day of d.days) {
+      ops.push({ k: 'day', text: day.label, y }); y += 64;
+      const items = [...day.actes.map(x => ({ ...x, kind: 'a' })), ...day.tasks.map(x => ({ ...x, kind: 't' }))];
+      if (!items.length) { ops.push({ k: 'empty', y }); y += 44; }
+      for (const it of items) {
+        const lines = wrap(it.name, '600 32px Assistant', W - pad * 2 - 150);
+        ops.push({ k: 'item', it, lines, y });
+        y += lines.length * 40 + (it.place ? 36 : 0) + 18;
+      }
+      y += 26;
+    }
+    const H = y + 70;
+    c.width = W; c.height = H;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = color; ctx.fillRect(0, 0, W, H_HEAD);
+    ctx.fillStyle = '#ffffff'; ctx.font = '700 56px "Josefin Sans", sans-serif'; ctx.fillText('🎉 ' + d.title, pad, 120);
+    ctx.font = '400 30px Assistant, sans-serif'; ctx.fillText(APP_NAME, pad, 172);
+    for (const o of ops) {
+      if (o.k === 'day') { ctx.fillStyle = color; ctx.fillRect(pad, o.y, 8, 40); ctx.fillStyle = '#1a1b18'; ctx.font = '700 38px "Josefin Sans", sans-serif'; ctx.fillText(o.text, pad + 24, o.y + 34); }
+      else if (o.k === 'empty') { ctx.fillStyle = '#6b6c68'; ctx.font = 'italic 400 28px Assistant, sans-serif'; ctx.fillText('Sense actes', pad + 24, o.y + 28); }
+      else {
+        const it = o.it;
+        ctx.fillStyle = it.kind === 't' ? '#6b6c68' : color; ctx.font = '700 32px Assistant, sans-serif';
+        ctx.fillText(it.time || (it.kind === 't' ? '☐' : '—'), pad + 24, o.y + 32);
+        ctx.fillStyle = '#1a1b18'; ctx.font = '600 32px Assistant, sans-serif';
+        o.lines.forEach((l, i) => ctx.fillText(l, pad + 174, o.y + 32 + i * 40));
+        if (it.place) { ctx.fillStyle = '#6b6c68'; ctx.font = '400 28px Assistant, sans-serif'; ctx.fillText('📍 ' + it.place, pad + 174, o.y + 32 + o.lines.length * 40); }
+      }
+    }
+    ctx.fillStyle = '#9a9b97'; ctx.font = '400 24px Assistant, sans-serif'; ctx.fillText(`Actualitzat el ${fmtDate(toISO(new Date()))}`, pad, H - 32);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    const file = new File([blob], fileName('png'), { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: d.title }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    saveBlobLocally(blob, file.name);
+    showToast('🖼 Imatge descarregada');
+  };
+
+  // PDF: a clean printable page; the print dialog offers "Save as PDF"
+  window.printFestaPdf = function() {
+    const d = shareData(), color = cssColor(d.color) || '#7b2cbf';
+    const esc = s => String(s || '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    const rows = d.days.map(day => `
+      <h2>${esc(day.label)}</h2>
+      ${[...day.actes.map(x => ({ ...x, k: '' })), ...day.tasks.map(x => ({ ...x, k: 't' }))].map(x => `
+        <div class="it ${x.k}"><span class="tm">${esc(x.time || (x.k ? '☐' : '—'))}</span><span><b>${esc(x.name)}</b>${x.place ? `<br><small>📍 ${esc(x.place)}</small>` : ''}</span></div>`).join('') || '<div class="it"><i>Sense actes</i></div>'}`).join('');
+    const w = window.open('', '_blank');
+    if (!w) { showToast('⚠️ Permet les finestres emergents per fer el PDF'); return; }
+    w.document.write(`<!DOCTYPE html><html lang="ca"><head><meta charset="utf-8"><title>${esc(d.title)}</title>
+      <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@600;700&family=Assistant:wght@400;600;700&display=swap" rel="stylesheet">
+      <style>body{font-family:Assistant,sans-serif;color:#1a1b18;margin:0}header{background:${color};color:#fff;padding:28px 36px}
+      h1{font-family:'Josefin Sans',sans-serif;margin:0 0 4px;font-size:28px}main{padding:8px 36px 24px}
+      h2{font-family:'Josefin Sans',sans-serif;font-size:19px;border-left:5px solid ${color};padding-left:10px;margin:22px 0 8px}
+      .it{display:flex;gap:18px;padding:6px 0 6px 15px;font-size:15px}.tm{font-weight:700;color:${color};min-width:52px}.it.t .tm{color:#6b6c68}
+      small{color:#6b6c68}footer{color:#9a9b97;font-size:12px;padding:0 36px 24px}@page{margin:12mm}</style></head>
+      <body><header><h1>🎉 ${esc(d.title)}</h1>${esc(APP_NAME)}</header><main>${rows}</main>
+      <footer>Actualitzat el ${fmtDate(toISO(new Date()))}</footer>
+      <script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>`);
+    w.document.close();
+  };
 
   window.changeTargetYear = function(delta) {
     targetMigrateYear += delta;
