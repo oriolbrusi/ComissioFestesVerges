@@ -2432,7 +2432,7 @@ function bootApp(cfg) {
   function shareText() {
     const d = shareData();
     const line = x => `• ${x.time ? x.time + ' ' : ''}${x.name}${x.place ? ' (📍 ' + x.place + ')' : ''}`;
-    let s = `🎉 *${d.title}*\n${APP_NAME}\n`;
+    let s = `*${d.title}*\n${APP_NAME}\n`;
     for (const day of d.days) {
       s += `\n*${day.label}*\n`;
       s += day.actes.map(line).join('\n') + (day.actes.length ? '\n' : '');
@@ -2455,7 +2455,7 @@ function bootApp(cfg) {
   window.resetShareText = function() { shareEdited = false; renderShareFesta(); };
   window.setShareTitle = function() {
     const ta = document.getElementById('sf-text'), lines = ta.value.split('\n');
-    lines[0] = '🎉 *' + document.getElementById('sf-title').value.trim() + '*';
+    lines[0] = '*' + document.getElementById('sf-title').value.trim() + '*';
     ta.value = lines.join('\n');
   };
   // What the person sees in the box is what goes out.
@@ -2463,7 +2463,7 @@ function bootApp(cfg) {
   // Turns the (possibly edited) text into title, subtitle and days, for the image and the PDF.
   function parseShareText() {
     const lines = currentText().split('\n');
-    const strip = s => s.replace(/^\s*🎉\s*/, '').replace(/^\*(.*)\*$/, '$1').trim();
+    const strip = s => s.trim().replace(/^\*(.*)\*$/, '$1').trim();
     const out = { title: strip(lines[0] || ''), subtitle: (lines[1] || '').trim(), blocks: [] };
     let day = null;
     const item = (s, kind) => {
