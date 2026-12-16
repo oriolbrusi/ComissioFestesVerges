@@ -2510,7 +2510,7 @@ function bootApp(cfg) {
       for (const w of words) { const x = cur ? cur + ' ' + w : w; if (ctx.measureText(x).width > maxW && cur) { lines.push(cur); cur = w; } else cur = x; }
       if (cur) lines.push(cur); return lines.length ? lines : [''];
     };
-    const titleLines = wrap('🎉 ' + t.title, '700 56px ' + titleFont() + ', sans-serif', W - pad * 2);
+    const titleLines = wrap(t.title, '700 56px ' + titleFont() + ', sans-serif', W - pad * 2);
     const H_HEAD = 90 + titleLines.length * 66 + (t.subtitle ? 50 : 0);
     const ops = []; let y = H_HEAD + 40;
     for (const b of t.blocks) {
@@ -2568,7 +2568,7 @@ function bootApp(cfg) {
       h2{font-family:${titleFont()},sans-serif;font-size:19px;border-left:5px solid ${color};padding-left:10px;margin:22px 0 8px}
       .it{display:flex;gap:18px;padding:6px 0 6px 15px;font-size:15px}.tm{font-weight:700;color:${color};min-width:52px}.it.t .tm{color:#6b6c68}
       small{color:#6b6c68}footer{color:#9a9b97;font-size:12px;padding:0 36px 24px}@page{margin:12mm}</style></head>
-      <body><header><h1>🎉 ${esc(d.title)}</h1>${esc(t.subtitle)}</header><main>${rows}</main>
+      <body><header><h1>${esc(d.title)}</h1>${esc(t.subtitle)}</header><main>${rows}</main>
       <footer>Actualitzat el ${fmtDate(toISO(new Date()))}</footer>
       <script>window.onload=()=>setTimeout(()=>window.print(),400)<\/script></body></html>`);
     w.document.close();
